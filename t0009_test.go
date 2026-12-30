@@ -49,7 +49,7 @@ func Test_0009_FsexApp_ThousandEvents(t *testing.T) {
 	defer clearFn()
 
 	// Run FsEx watching this directory
-	appStatus := testRunApp(`-1`, `-f`, dir, `true`)
+	appStatus := testRunApp(t, `-1`, `-f`, dir, `true`)
 
 	// Update a file with intervals smaller than timeout 500ms
 	testNewFile(t, path.Join(dir, "FILE"), func(t_ *testing.T, fd_ *os.File, args ...any) {
@@ -61,14 +61,8 @@ func Test_0009_FsexApp_ThousandEvents(t *testing.T) {
 		}
 	})
 	t0 := time.Now()
-	var duration time.Duration
-	// Test that FSEx exited not less than 500ms after the change
-	select {
-	case n, ok := <-appStatus:
-		t1 := time.Now()
-		duration = t1.Sub(t0)
-		t.Logf(`%v: got %v (%v), duration %v`, t1, n, ok, duration)
-	}
+	<-appStatus
+	duration := time.Since(t0)
 	assert.GreaterOrEqual(t, duration, 500*time.Millisecond)
 }
 
@@ -99,7 +93,7 @@ func Test_0009_FsexApp_ReloadOnConfChange(t *testing.T) {
 	// Create top test dir
 	dir, clearOnSuccess, err := MakeTestDir()
 	assert.NoError(t, err, `fail to create test prefix dir`)
-	defer clearOnSuccess()
+	t.Cleanup(clearOnSuccess)
 
 	// Create 2 target directories
 	dirA := filepath.Join(dir, "A")
@@ -127,7 +121,7 @@ func Test_0009_FsexApp_ReloadOnConfChange(t *testing.T) {
 	assert.NoError(t, err, `fail to get random string for file name`)
 	outFile += `.out`
 	outFile = filepath.Join(dir, outFile)
-	_ = testRunApp(`-F`, confFile, `bash`, `-Eeuo`, `pipefail`, `-c`, `echo >> `+outFile)
+	testRunApp(t, `-F`, confFile, `bash`, `-Eeuo`, `pipefail`, `-c`, `echo >> `+outFile)
 
 	//
 	// Test body

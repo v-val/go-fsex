@@ -8,7 +8,6 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/v-val/go-fsex/build-vars"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +31,10 @@ func init() {
 
 // Main
 func main() {
+	run(os.Args[1:], nil)
+}
+
+func run(args []string, stop <-chan struct{}) {
 	// Flag instructing to exit after detecting first changes
 	runOnce := false
 	// Flag instructing to clear the screen before executing command
@@ -73,7 +76,7 @@ func main() {
 	flags.Var(&ignorePatterns, "x", "Pattern to ignore.")
 	flags.Var(&ignoreFiles, "X", "Files with patterns to ignore.\n"+
 		`Please note: ".zzup.ignore" and ".rsync.ignore" auto-included`)
-	flags.Parse(os.Args[1:])
+	flags.Parse(args)
 	if flagSuppressDiagnostics {
 		SetQuietness(incrementableInt(1))
 	}
@@ -136,41 +139,7 @@ ConfReload:
 		}
 	}
 	//
-	// Build ignore filters
-	filter := NewFileFilter(ignorePatterns...)
-	for _, d := range fsEntities {
-		if isDir, _ := IsDir(d); isDir {
-			for _, i := range []string{".zzup.ignore", ".rsync.ignore"} {
-				i = filepath.Join(d, i)
-				_, err := os.Stat(i)
-				if err == nil {
-					ignoreFiles = append(ignoreFiles, i)
-				}
-			}
-		}
-	}
-	for _, f := range ignoreFiles {
-		if err := filter.LoadFile(f); err != nil {
-			Fatal(`Error parsing ignore file "%s": %s`, f, err)
-		}
-		Debug(`ignore file "%s" loaded`, f)
-	}
-	//
 	Print("Dir %v", fsEntities)
-	// Check that watch and ignore lists do not intersect
-	// TODO: use not straightforward matching, but:
-	// (A) when pattern contains path separator, it's applied to entire pathname
-	// (B) when pattern ends with path separator, it's applied to dirs only
-	// (C) otherwise pattern applied to name only. NB: now we support only this case.
-	// TODO: work through various ways to specify
-	// * path: absolute, all relatives
-	// * pattern: absolute, relative, all possible meanings
-	// For now we assume that pattern is to match only name
-	for _, f := range fsEntities {
-		if filter.Match(f) {
-			Fatal(`"%s" is to both watch and ignore`, f)
-		}
-	}
 
 	// Remaining CLi args treated as command
 	cmd := flags.Args()
@@ -219,29 +188,20 @@ ConfReload:
 		}
 	}()
 
-	// Pass FS entities to watcher
-	for _, f := range fsEntities {
-		// Top level entities already checked vs. ignore patterns
-		if err := watcher.Add(f); err != nil {
-			Fatal(err.Error())
+	var filter *fileFilterImpl
+	reloadIgnoreFiles := func() error {
+		next, err := loadIgnoreFilter(fsEntities, ignorePatterns, ignoreFiles, filter)
+		if err != nil || next == filter {
+			return err
 		}
-		if flagEnabledRecursiveWatch {
-			dirs, err := app.GetSubDirs(f, filter)
-			if err != nil {
-				Fatal(`Fail to recurse to "%s": %s`, f, err)
-			}
-			// list of subdirs is empty for non-directories
-			for _, d := range dirs {
-				if filter.Match(d) {
-					Debug(`"%s" ignored`, d)
-				} else {
-					err = watcher.Add(d)
-					if err != nil {
-						Fatal(err.Error())
-					}
-				}
-			}
+		if err := app.syncWatches(watcher, fsEntities, next, flagEnabledRecursiveWatch); err != nil {
+			return err
 		}
+		filter = next
+		return nil
+	}
+	if err := reloadIgnoreFiles(); err != nil {
+		Fatal("Cannot initialize watches: %v", err)
 	}
 
 	// Number of events in last detected bunch
@@ -255,6 +215,8 @@ ConfReload:
 	flagKeepRunning := true
 	for flagKeepRunning {
 		select {
+		case <-stop:
+			return
 		case event, ok := <-confWatch.Events:
 			if flagReloadEnabled && ok {
 				Trace(`Conf modified: %v`, event)
@@ -271,7 +233,9 @@ ConfReload:
 						nevents++
 						//Print("E%06d %v", nevents, event)
 						Debug("E%06d", nevents)
-						// TODO: delete for deleted dirs
+						if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+							delete(app.watchedPaths, event.Name)
+						}
 						if flagEnabledRecursiveWatch && event.Op&fsnotify.Create != 0 {
 							var err error
 							// Temp files can disappear faster than we check, so ignore errors
@@ -280,6 +244,7 @@ ConfReload:
 								if err != nil {
 									Panic(err)
 								}
+								app.watchedPaths[event.Name] = true
 							}
 						}
 						nidle = 0
@@ -334,6 +299,10 @@ ConfReload:
 						nerrors = 0
 						if runOnce {
 							flagKeepRunning = false
+						} else if confUpdateCount == 0 {
+							if err := reloadIgnoreFiles(); err != nil {
+								Print("Keeping previous ignore rules: %v", err)
+							}
 						}
 					}
 					if confUpdateCount > 0 {
