@@ -16,6 +16,7 @@ type fsex struct {
 	flagSuppressStderr       bool
 	// Constants
 	// Operational vars
+	watchedPaths map[string]bool
 }
 
 func (app *fsex) execCommand() {

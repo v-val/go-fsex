@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
-	"math/rand/v2"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"testing"

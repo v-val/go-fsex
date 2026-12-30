@@ -17,6 +17,15 @@ or
 ```shell
 fsex -f . bash -c 'cmake -S. -B./build && cmake --build ./build'
 ```
+
+### Ignoring changes
+
+Use `-x` for a fixed pattern and `-X` for a file containing one pattern per line.
+After each command, fsex reloads the `-X` files and checks each watched root
+directory for `.zzup.ignore` and `.rsync.ignore`. Changes apply to existing
+subdirectories too. If a required file cannot be read during a reload, fsex
+keeps the previous rules and retries after the next command.
+
 ## Motivation
 Triggering command upon changes in file system is a pretty practical task.
 Example would be starting report generation when data uploaded to server.

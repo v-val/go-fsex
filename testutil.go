@@ -66,14 +66,20 @@ func testNewFile(t *testing.T, file string, extra ...any) {
 	assert.NoErrorf(t, err, `fail to close "%s"`, file)
 }
 
-func testRunApp(args ...string) chan int {
-	statusChan := make(chan int)
+func testRunApp(t *testing.T, args ...string) <-chan struct{} {
+	t.Helper()
+	stop := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		os.Args = append([]string{AppId}, args...)
-		main()
-		statusChan <- -1
+		defer close(done)
+		run(args, stop)
 	}()
+	// Stop continuous watches before the test removes their directories.
+	t.Cleanup(func() {
+		close(stop)
+		<-done
+	})
 	// Give it time to initialize
 	time.Sleep(100 * time.Millisecond)
-	return statusChan
+	return done
 }
